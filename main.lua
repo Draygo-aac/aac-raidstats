@@ -8,7 +8,7 @@ local ep_addon = {
   name = "Raid Stats",
   author = "Delarme",
   desc = "Shows top raid stats",
-  version = "0.6.1"
+  version = "0.6.2"
 }
 
 local debug = false
@@ -462,25 +462,31 @@ local function GetRaidData(type)
   return out
 end
 local function GetDefaults()
-  local data = {}
+  local defaultsettings = {}
 
-  data.posx = 0
-  data.posy = -100
-  data.anchor = "RIGHT"
+  defaultsettings.posx = 0
+  defaultsettings.posy = -100
+  defaultsettings.anchor = "RIGHT"
 
-  data.filter = 1
-  data.type = 1
+  defaultsettings.filter = 1
+  defaultsettings.type = 1
 
-  return data
+  defaultsettings.visible = false
+  return defaultsettings
 end
 local function LoadFile()
-	local file = "raidstats\\data\\_global.lua"
+	local file = "raidstats\\.data\\_global.lua"
 	return api.File:Read(file)
 end
 
 local function LoadData()
   local res, settingsdata = pcall(LoadFile)
   if res == true then
+	if settingsdata ~= nil then
+	  if settingsdata.visible == nil then
+		settingsdata.visible = false
+	  end
+	end
 	return settingsdata
   end
 
@@ -497,7 +503,7 @@ local function TryLoadOrDefaults()
 end
 
 local function SaveData(settings)
-	api.File:Write("raidstats\\data\\_global.lua", settings)
+	api.File:Write("raidstats\\.data\\_global.lua", settings)
 end
 
 local settings
@@ -520,6 +526,10 @@ local function OnFilterChanged(newFilter)
   SaveData(settings)
 end
 
+local function OnMinimizedChanged(visible)
+  settings.visible = visible
+  SaveData(settings)
+end
 local first = false
 
 local function OnUpdate(wnd)
@@ -529,7 +539,9 @@ local function OnUpdate(wnd)
   first = true
 
   raidStatsWnd:ApplySettings(settings)
+  raidStatsWnd.OnMinimizedChanged = OnMinimizedChanged
   raidStatsWnd:ReleaseHandler("OnUpdate")
+  
 end
 
 
@@ -543,12 +555,13 @@ local function ProtectedLoad()
   else
 	api.Log:Err(wnd)
   end
-  --raidStatsWnd = require("raidstats/stats_raid_view")
+
   raidStatsWnd:SetGetDataDelegate(GetRaidData)
-  --raidStatsWnd:ApplySettings(settings)
+
   raidStatsWnd:SetOnMoveDelegate(SavePosition)
   raidStatsWnd.OnTypeChanged = OnTypeChanged
   raidStatsWnd.OnFilterChanged = OnFilterChanged
+  
 
   raidStatsWnd:SetHandler("OnUpdate", OnUpdate)
 
@@ -582,10 +595,7 @@ end
 -- The Load Function is called as soon as the game loads its UI. Use it to initialize anything you need!
 local function Load() 
   local suc, ret = pcall(ProtectedLoad)
-  api.Log:Info(tostring(suc))
-  if ret ~= nil then
-	api.Log:Info(ret)
-  end
+
 end
 
 -- Unload is called when addons are reloaded.

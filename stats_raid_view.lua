@@ -178,7 +178,6 @@ if(api._Library ~= nil) then
 	maximizeButton:SetHandler("OnLeave", HideTooltip)
 	maximizeButton.tooltip:RemoveAllAnchors()
 	maximizeButton.tooltip:AddAnchor("BOTTOM", maximizeButton, "LEFT", -50, 25)
-
 end
 
 -- Main Window Background Styling
@@ -187,8 +186,6 @@ raidStatsWnd.bg:SetTextureInfo("bg_quest")
 raidStatsWnd.bg:SetColor(0, 0, 0, 0.5)
 raidStatsWnd.bg:AddAnchor("TOPLEFT", raidStatsWnd, 0, 0)
 raidStatsWnd.bg:AddAnchor("BOTTOMRIGHT", raidStatsWnd, 0, 0)
-
-
 
 raidStatsWnd.fetchData = nil
 --- Dropdown Handlers
@@ -223,9 +220,7 @@ local function Update()
 
 	result = raidStatsWnd.fetchData(selectedindex)
 
-
 	local sortedPlayers = getKeysSortedByValue(result, function(a, b) return a > b end)
-
 
 	local i = 1
 	local maxvalue = result[sortedPlayers[1]]
@@ -271,6 +266,9 @@ local function SetVisible(visible)
   if tooltipcreated then
 	maximizeButton.tooltip:Show(false)
   end
+  if raidStatsWnd.OnMinimizedChanged ~= nil then
+	raidStatsWnd.OnMinimizedChanged(visible)
+  end
 end
 
 raidStatsWnd.minimizeButton:SetHandler("OnClick", function()
@@ -286,7 +284,7 @@ maximizeButton:SetHandler("OnClick", function()
   --raidStatsWnd:RemoveAllAnchors()
   --raidStatsWnd:AddAnchor("TOPLEFT", minimizedWnd, 0, 0)
   SetVisible(true)
-  Update()
+  --Update()
 end)
 
 
@@ -313,15 +311,14 @@ function raidStatsWnd.moveWnd.typeButton:SelectedProc()
 
   Update()
 end
- 
 
 function raidStatsWnd:Close()
 
-	raidStatsWnd:Show(false)
-	if tooltipcreated then
-		maximizeButton.tooltip:Show(false)
-	end
-	--minimizedWnd:Show(false)
+  raidStatsWnd:Show(false)
+  if tooltipcreated then
+	maximizeButton.tooltip:Show(false)
+  end
+  --minimizedWnd:Show(false)
 end
   raidStatsWnd:Show(true)
   SetVisible(true)
@@ -340,7 +337,7 @@ function raidStatsWnd:ApplySettings(settings)
 	local ox,oy = raidStatsWnd:GetOffset()
 	raidStatsWnd:AddAnchor("TOPLEFT", "UIParent", ox , oy)
   end
-  --raidStatsWnd:AddAnchor("RIGHT", "UIParent", 0, -100)
+
   maximizeButton:RemoveAllAnchors()
   maximizeButton:AddAnchor("TOPLEFT", raidStatsWnd, -12 + 250 , 5)
 
@@ -349,12 +346,14 @@ function raidStatsWnd:ApplySettings(settings)
 
   raidStatsWnd.moveWnd.filterButton:Select(selectedindex)
   raidStatsWnd.moveWnd.typeButton:Select(typeindex)
+
+
+  SetVisible(settings.visible)
+  Update()
 end
 
 function raidStatsWnd:SetOnMoveDelegate(del)
-
   raidStatsWnd.OnMoveDel = del
-
 end
 
 
