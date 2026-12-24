@@ -8,7 +8,7 @@ local ep_addon = {
   name = "Raid Stats",
   author = "Delarme",
   desc = "Shows top raid stats",
-  version = "0.6.2"
+  version = "0.6.4"
 }
 
 local debug = false
@@ -44,6 +44,7 @@ local labels = {
 local advStatsWndo
 local BuffModificationFunctions = require("raidstats/buffs")
 local DebuffModificationFunctions = require("raidstats/debuffs")
+local statlog = require("raidstats/statlog")
 
 local function Sub(tablea, tableb)
   local outtable = {}
@@ -472,6 +473,7 @@ local function GetDefaults()
   defaultsettings.type = 1
 
   defaultsettings.visible = false
+  defaultsettings.logging = false
   return defaultsettings
 end
 local function LoadFile()
@@ -596,11 +598,31 @@ end
 local function Load() 
   local suc, ret = pcall(ProtectedLoad)
 
+  statlog.Setup(GetData, ep_addon.version)
+  if settings ~= nil and settings.logging == true then
+	statlog.Enable()
+  end
+end
+
+-- Settings button in the addon manager: switches logging raid member stats to file on/off
+local function OnSettingToggle()
+  if settings == nil then
+	return
+  end
+  settings.logging = settings.logging ~= true
+  SaveData(settings)
+  if settings.logging then
+	statlog.Enable()
+  else
+	statlog.Disable()
+  end
+  api.Log:Info("[Raid Stats] Logging raid stats to file: " .. (settings.logging and "on" or "off"))
 end
 
 -- Unload is called when addons are reloaded.
 -- Here you want to destroy your windows and do other tasks you find useful.
 local function Unload()
+  statlog.Disable()
   if advStatsWndo ~= nil then
 	advStatsWndo:Show(false)
 	advStatsWndo = nil
@@ -621,5 +643,6 @@ api._Addons.AdvStats = advstatsapi
 -- Here we make sure to bind the functions we defined to our addon. This is how the game knows what function to use!
 ep_addon.OnLoad = Load
 ep_addon.OnUnload = Unload
+ep_addon.OnSettingToggle = OnSettingToggle
 
 return ep_addon
