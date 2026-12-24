@@ -17,8 +17,22 @@ local SCAN_DELAY_MS = 2000
 -- keep scanning while enabled, for gear/buff changes and members who were out of range
 local RESCAN_DELAY_MS = 3 * 60 * 1000
 
--- entry field for each index of the table GetData returns (see main.lua)
+-- index in the table GetData returns (see main.lua) -> entry field; only the normalized stats are logged
 local FIELDS = {
+	[8] = "normalized_melee_attack",
+	[9] = "normalized_ranged_attack",
+	[10] = "normalized_magic_attack",
+	[11] = "normalized_healing_power",
+	[16] = "normalized_ode",
+}
+-- normalized melee, ranged and magic health, logged as their average
+local HEALTH_FIELD = "normalized_health"
+local HEALTH_INDEXES = { 12, 13, 14 }
+
+-- logged by earlier versions, removed from entries when their file is read
+local OLD_FIELDS = {
+	"name",
+	"class",
 	"melee_attack",
 	"ranged_attack",
 	"magic_attack",
@@ -26,15 +40,10 @@ local FIELDS = {
 	"melee_health",
 	"ranged_health",
 	"magic_health",
-	"normalized_melee_attack",
-	"normalized_ranged_attack",
-	"normalized_magic_attack",
-	"normalized_healing_power",
+	"ode",
 	"normalized_melee_health",
 	"normalized_ranged_health",
 	"normalized_magic_health",
-	"ode",
-	"normalized_ode",
 }
 
 local getData = nil
@@ -60,7 +69,7 @@ local function playerPath(name)
 	return PLAYERS_DIR .. prefix .. ".dat"
 end
 
--- Returns name, stats (field -> whole number) and class (or nil), errors when the member can't be read (e.g. out of range).
+-- Returns name and stats (field -> whole number), errors when the member can't be read (e.g. out of range).
 local function readMember(unit)
 	local name = api.Unit:GetUnitNameById(api.Unit:GetUnitId(unit))
 	if type(name) ~= "string" or name == "" then
@@ -68,20 +77,22 @@ local function readMember(unit)
 	end
 	local data = getData(unit)
 	local values = {}
-	for i, field in ipairs(FIELDS) do
-		local value = math.floor(data[i] + 0.5)
+	local function add(field, stat)
+		local value = math.floor(stat + 0.5)
 		-- full damage immunity divides by zero: infinity (or nan) would stay the highest forever
 		if value == value and value < math.huge and value > -math.huge then
 			values[field] = value
 		end
 	end
-	local ok, class = pcall(function()
-		return api.Ability:GetUnitClassName(unit)
-	end)
-	if not ok or type(class) ~= "string" or class == "" then
-		class = nil
+	for i, field in pairs(FIELDS) do
+		add(field, data[i])
 	end
-	return name, values, class
+	local health = 0
+	for _, i in ipairs(HEALTH_INDEXES) do
+		health = health + data[i]
+	end
+	add(HEALTH_FIELD, health / #HEALTH_INDEXES)
+	return name, values
 end
 
 local function readTable(path)
@@ -92,8 +103,8 @@ local function readTable(path)
 	return tbl
 end
 
--- Returns the players in a file (name -> entry), and true when the file still held the old format
--- (a list of entries with a name field) and so needs writing back.
+-- Returns the players in a file (name -> entry), and true when the file still held an old format
+-- (a list of entries with a name field, or fields no longer logged) and so needs writing back.
 local function readPlayers(path)
 	local players = {}
 	local converted = false
@@ -102,10 +113,24 @@ local function readPlayers(path)
 			converted = true
 			if type(entry) == "table" and type(entry.name) == "string" then
 				players[entry.name] = entry
-				entry.name = nil
 			end
 		else
 			players[key] = entry
+		end
+	end
+	for _, entry in pairs(players) do
+		-- earlier versions logged the three normalized healths on their own: keep their average
+		local melee = tonumber(entry.normalized_melee_health)
+		local ranged = tonumber(entry.normalized_ranged_health)
+		local magic = tonumber(entry.normalized_magic_health)
+		if entry[HEALTH_FIELD] == nil and melee ~= nil and ranged ~= nil and magic ~= nil then
+			entry[HEALTH_FIELD] = string.format("%.0f", (melee + ranged + magic) / 3)
+		end
+		for _, field in ipairs(OLD_FIELDS) do
+			if entry[field] ~= nil then
+				entry[field] = nil
+				converted = true
+			end
 		end
 	end
 	return players, converted
@@ -169,7 +194,7 @@ local function scan()
 		local unit = "team" .. i
 		if api.Unit:GetUnitId(unit) ~= nil then
 			-- one unreadable member must not stop the rest
-			local ok, name, values, class = pcall(readMember, unit)
+			local ok, name, values = pcall(readMember, unit)
 			if ok then
 				local path = playerPath(name)
 				local players = files[path]
@@ -196,8 +221,6 @@ local function scan()
 					end
 				end
 				if changed then
-					-- the class they had when they last set a new high
-					entry.class = class or entry.class
 					entry.info_seen = seen
 					entry.addon_version = version
 					dirty[path] = true
