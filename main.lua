@@ -8,7 +8,7 @@ local ep_addon = {
   name = "Raid Stats",
   author = "Delarme",
   desc = "Shows top raid stats",
-  version = "0.6.2"
+  version = "0.6.3"
 }
 
 local debug = false
@@ -44,6 +44,10 @@ local labels = {
 local advStatsWndo
 local BuffModificationFunctions = require("raidstats/buffs")
 local DebuffModificationFunctions = require("raidstats/debuffs")
+local cache = {}
+local cachemodified = false
+local settings
+local ROWPADDING = 7
 
 local function Sub(tablea, tableb)
   local outtable = {}
@@ -52,7 +56,23 @@ local function Sub(tablea, tableb)
 	  outtable[key] = tablea[key] - tableb[key]
 	end
   end
-  return tablea
+  return outtable
+end
+
+function table_equal(t1, t2)
+  if type(t1) ~= "table" or type(t2) ~= "table" then
+	return false
+  end
+  for k, v in pairs(t1) do
+	if type(v) == "table" and type(t2[k]) == "table" then
+	  if not table_equal(v, t2[k]) then 
+		return false 
+	  end
+	elseif v ~= t2[k] then
+	  return false
+	end
+  end
+  return true
 end
 
 local function GetBuffs(unit)
@@ -75,11 +95,30 @@ local function ComputeEffectiveStat(dps, critrate, critbonus, statbonus, acc)
   return dps * ( 1 + (critrateper * critbonusper)) * statbonus * accper
 end
 
+local function GetUnitId(unit)
+  return api.Unit:GetUnitId(unit)
+end
+
+local function GetUnitNameById(unitid)
+  return api.Unit:GetUnitNameById(unitid)
+end
+
+
 local function GetData(unit)
   local charInfoStat = api.Unit:UnitInfo(unit)
-
   local unitid = api.Unit:GetUnitId(unit)
-	
+
+  if charInfoStat == 0 then
+	if settings.enablecache then
+	  local gotunitname, unitname = pcall(GetUnitNameById, unitid)
+	  if gotunitname then
+		if cache[unitname] ~= nil then
+		  return cache[unitname], true
+		end
+	  end
+	end
+  end
+
   local unitinfo = api.Unit:GetUnitInfoById(unitid)
   local maxhp = unitinfo.max_hp
 	
@@ -395,17 +434,19 @@ local function GetData(unit)
   end
   data[15] = ode
   data[16] = normalizedode
-
-  return data
+  if settings.enablecache then
+	local gotunitname, unitname = pcall(GetUnitNameById, unitid)
+	if gotunitname then
+	  if cache[unitname] == nil or not table_equal(cache[unitname], data) then
+		cache[unitname] = data
+		cachemodified = true
+	  end
+	end
+  end
+  return data, false
 end
 
-local function GetUnitId(unit)
-  return api.Unit:GetUnitId(unit)
-end
 
-local function GetUnitNameById(unitid)
-  return api.Unit:GetUnitNameById(unitid)
-end
 
 local myName = ""
 
@@ -431,9 +472,9 @@ local function Fetch(unit, type)
 	  return false, "self, skipping"
 	end
   end
-  local success, statdata = pcall(GetData, unit)
+  local success, statdata, cached = pcall(GetData, unit)
   if success == false then
-	api.Log:Info(statdata)
+	--api.Log:Info(statdata)
 	return false
   end
   return true, {["name"] = unitname, ["data"] = statdata[type]}
@@ -472,19 +513,38 @@ local function GetDefaults()
   defaultsettings.type = 1
 
   defaultsettings.visible = false
+  defaultsettings.enablecache = true
+  defaultsettings.autoquery = false
   return defaultsettings
 end
+local function LoadCache()
+  local file = "raidstats\\.data\\cache.lua"
+  return api.File:Read(file)
+end
 local function LoadFile()
-	local file = "raidstats\\.data\\_global.lua"
-	return api.File:Read(file)
+  local file = "raidstats\\.data\\_global.lua"
+  return api.File:Read(file)
 end
 
 local function LoadData()
+  local loaded, loadedcache = pcall(LoadCache)
+  if loaded == true then
+	if loadedcache ~= nil then
+	  cache = loadedcache
+	end
+  end
+
   local res, settingsdata = pcall(LoadFile)
   if res == true then
 	if settingsdata ~= nil then
 	  if settingsdata.visible == nil then
 		settingsdata.visible = false
+	  end
+	  if settingsdata.enablecache == nil then
+		settingsdata.enablecache = true
+	  end
+	  if settingsdata.autoquery == nil then
+		settingsdata.autoquery = false
 	  end
 	end
 	return settingsdata
@@ -504,9 +564,11 @@ end
 
 local function SaveData(settings)
 	api.File:Write("raidstats\\.data\\_global.lua", settings)
+	if cachemodified then
+	  api.File:Write("raidstats\\.data\\cache.lua", cache)
+	  cachemodified = false
+	end
 end
-
-local settings
 
 local function SavePosition(wnd)
   local posx, posy = wnd:GetOffset()
@@ -532,7 +594,10 @@ local function OnMinimizedChanged(visible)
 end
 local first = false
 
-local function OnUpdate(wnd)
+local iterator = 0
+local delayctr = 10
+
+local function RunFirstUpdate()
   if first then
 	return
   end
@@ -540,10 +605,116 @@ local function OnUpdate(wnd)
 
   raidStatsWnd:ApplySettings(settings)
   raidStatsWnd.OnMinimizedChanged = OnMinimizedChanged
-  raidStatsWnd:ReleaseHandler("OnUpdate")
-  
+  --raidStatsWnd:ReleaseHandler("OnUpdate")
+
 end
 
+local function OnUpdate(wnd)
+  RunFirstUpdate()
+  if settings.autoquery then 
+	delayctr = delayctr - 1
+	if delayctr > 0 then
+	  return
+	end
+	delayctr = 30
+
+	iterator = iterator + 1
+	if iterator > 50 then
+	  iterator = 1
+	end
+
+	local unit = "team" .. tostring(iterator)
+
+	if settings.enablecache then
+	  GetData(unit)
+	end
+  end
+
+
+end
+
+local function AddCheckButtonToWindow(wnd, buttonlabelname, buttonlabel, buttonname, parent, anchor, x, y)
+  local Label = wnd:CreateChildWidget("label", buttonlabel, 0, true)
+  if parent ~= nil then
+	Label:AddAnchor("BOTTOMLEFT", parent, 0, (FONT_SIZE.LARGE + ROWPADDING))
+  else
+	Label:AddAnchor(anchor, wnd, x, y)
+  end
+  Label:SetText(buttonlabelname)
+  Label:SetHeight(FONT_SIZE.LARGE)
+  Label.style:SetFontSize(FONT_SIZE.LARGE)
+  Label.style:SetAlign(3)
+  ApplyTextColor(Label, FONT_COLOR.DEFAULT)
+
+  wnd[buttonlabel] = Label
+
+  wnd[buttonname] = api._Library.UI.CreateCheckButton("shiftCheckButton", wnd, nil)
+  wnd[buttonname]:AddAnchor("RIGHT", Label, 150, 0)
+  wnd[buttonname]:SetButtonStyle("default")
+  wnd[buttonname]:Show(true)   
+
+end
+
+
+local settingswindow
+local function CreateViewOfSettingsFrame()
+  local w = api.Interface:CreateWindow("RaidStatsSettingsWnd", "Raid Stats Settings", 600, 200)
+  w:SetTitle("Settings")
+  w:AddAnchor("CENTER", "UIParent", 0, 0)
+  w:SetCloseOnEscape(true)
+
+  local saveButton = w:CreateChildWidget("button", "saveButton", 0, false)
+  saveButton:SetText("Save")
+  saveButton:AddAnchor("BOTTOM", w, -45, -10)
+  ApplyButtonSkin(saveButton, BUTTON_BASIC.DEFAULT)
+
+  w.saveButton = saveButton
+
+
+  w:Show(false)
+  function w:OnClose()
+    w:Show(false)
+    SaveData(settings)
+  end
+   w.saveButton:SetHandler("OnClick", w.OnClose)
+
+  if api._Library == nil then
+	api.Log:Err("Addon Library Missing. Install the Addon Library to use Raid Stats")
+	return w
+  end
+  AddCheckButtonToWindow(w, "Enable Cache:", "EnableCacheLabel", "EnableCacheButton", nil, "TOPLEFT", 15, 30)
+  AddCheckButtonToWindow(w, "Enable Autoquery:", "EnableAutoQueryLabel", "EnableAutoQueryButton", w.EnableCacheLabel)
+
+  function w:CacheOnCheckChanged()
+    local checked = w.EnableCacheButton:GetChecked()
+    settings.enablecache = checked
+	--clear cache if unchecked
+	if settings.enablecache == false then
+	  cache = {}
+	  cachemodified = true
+	end
+    SaveData(settings)
+  end
+
+  function w:AutoQueryOnCheckChanged()
+    local checked = w.EnableAutoQueryButton:GetChecked()
+    settings.autoquery = checked
+    SaveSettings(settings)
+  end
+  
+  w.EnableCacheButton:SetChecked(settings.enablecache)
+  w.EnableAutoQueryButton:SetChecked(settings.autoquery)
+  
+  w.EnableCacheButton:SetHandler("OnCheckChanged", w.CacheOnCheckChanged)
+  w.EnableAutoQueryButton:SetHandler("OnCheckChanged", w.AutoQueryOnCheckChanged)
+
+  return w
+end
+
+
+local function OnSettingToggle()
+  settingswindow:Show(not settingswindow.Visible)
+end
 
 local function ProtectedLoad()
   info = ADDON:GetContent(UIC.CHARACTER_INFO)
@@ -589,7 +760,13 @@ local function ProtectedLoad()
 	advStatsWndo.child[k].style:SetAlign(ALIGN.LEFT)
 	advStatsWndo.child[k]:Show(true)
   end
-
+  local suc, sw = pcall(CreateViewOfSettingsFrame)
+  if suc then
+	settingswindow = sw
+  else
+	api.Log:Info("Failed To Load Settings Window")
+	api.Log:Err(sw)
+  end
 end
 
 -- The Load Function is called as soon as the game loads its UI. Use it to initialize anything you need!
@@ -609,6 +786,10 @@ local function Unload()
 	raidStatsWnd:Close()
 	raidStatsWnd = nil
   end
+  if settingswindow ~= nil then
+	settingswindow:Show(false)
+	settingswindow = nil
+  end
 end
 
 if api._Addons == nil then
@@ -621,5 +802,6 @@ api._Addons.AdvStats = advstatsapi
 -- Here we make sure to bind the functions we defined to our addon. This is how the game knows what function to use!
 ep_addon.OnLoad = Load
 ep_addon.OnUnload = Unload
+ep_addon.OnSettingToggle = OnSettingToggle
 
 return ep_addon
